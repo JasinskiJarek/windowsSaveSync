@@ -1,0 +1,156 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include <commctrl.h>
+#include "resource.h"
+
+IDI_APP ICON "app.ico"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,3,0,0
+ PRODUCTVERSION 0,3,0,0
+ FILEOS 0x40004
+ FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "PC SaveSync - game save backups to Google Drive"
+            VALUE "FileVersion", "0.3.0"
+            VALUE "ProductName", "PC SaveSync"
+            VALUE "ProductVersion", "0.3.0"
+            VALUE "OriginalFilename", "PcSaveSync.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
+/* Teksty są po angielsku; po polsku ustawia je ui.c (przełącznik języka). */
+
+/* ------------------------------------------------------------------ */
+IDD_MAIN DIALOGEX 0, 0, 620, 360
+STYLE DS_SETFONT | WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
+CAPTION "PC SaveSync"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_LBL_DRIVE, 6, 6, 160, 10
+    LTEXT           "", IDC_LBL_GAME, 170, 6, 250, 10
+    RTEXT           "", IDC_LBL_STATS, 424, 6, 190, 10
+
+    PUSHBUTTON      "Sync selected", IDC_SYNC_SEL, 6, 20, 92, 15
+    PUSHBUTTON      "Sync changed", IDC_SYNC_CHANGED, 102, 20, 86, 15
+    PUSHBUTTON      "Sync all", IDC_SYNC_ALL, 192, 20, 70, 15
+    PUSHBUTTON      "Restore…", IDC_RESTORE, 266, 20, 62, 15
+    PUSHBUTTON      "Delete…", IDC_DELETE, 332, 20, 62, 15
+    PUSHBUTTON      "Settings…", IDC_SETTINGS, 398, 20, 62, 15
+
+    PUSHBUTTON      "Refresh", IDC_REFRESH, 6, 39, 52, 15
+    PUSHBUTTON      "Add folder…", IDC_ADD, 62, 39, 66, 15
+    PUSHBUTTON      "Rename", IDC_RENAME, 132, 39, 56, 15
+    PUSHBUTTON      "Hide", IDC_HIDE, 192, 39, 44, 15
+    PUSHBUTTON      "Open folder", IDC_OPEN, 240, 39, 62, 15
+    PUSHBUTTON      "Remove duplicates", IDC_DEDUP, 306, 39, 84, 15
+    PUSHBUTTON      "Names from Steam", IDC_NAMES, 394, 39, 84, 15
+
+    EDITTEXT        IDC_SEARCH, 6, 59, 150, 13, ES_AUTOHSCROLL
+    COMBOBOX        IDC_FILTER, 162, 59, 100, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    RTEXT           "Sort:", IDC_LBL_SORT, 266, 61, 40, 10
+    COMBOBOX        IDC_SORT, 310, 59, 110, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    RTEXT           "Language:", IDC_LBL_LANG, 424, 61, 50, 10
+    COMBOBOX        IDC_LANG, 478, 59, 70, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+
+    LTEXT           "", IDC_LBL_USAGE, 6, 78, 380, 10, SS_ENDELLIPSIS
+    PUSHBUTTON      "Recount", IDC_USAGE, 390, 76, 50, 13
+    LTEXT           "", IDC_LBL_DEFER, 444, 78, 170, 10, SS_ENDELLIPSIS
+    CONTROL         "", IDC_LIST, "SysListView32", LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 6, 92, 608, 246
+    LTEXT           "", IDC_STATUS, 6, 344, 460, 10, SS_ENDELLIPSIS
+    CONTROL         "", IDC_PROGRESS, "msctls_progress32", WS_BORDER, 470, 343, 144, 10
+END
+
+/* ------------------------------------------------------------------ */
+IDD_SETTINGS DIALOGEX 0, 0, 360, 366
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Settings - PC SaveSync"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    GROUPBOX        "Google Drive", IDC_S_GRP_DRIVE, 6, 4, 348, 96
+    LTEXT           "Client ID", -1, 12, 18, 52, 8
+    EDITTEXT        IDC_CID, 66, 16, 282, 12, ES_AUTOHSCROLL
+    LTEXT           "Client secret", -1, 12, 34, 52, 8
+    EDITTEXT        IDC_CSEC, 66, 32, 282, 12, ES_AUTOHSCROLL | ES_PASSWORD
+    PUSHBUTTON      "Connect to Google Drive", IDC_LOGIN, 66, 48, 96, 14
+    PUSHBUTTON      "Sign out", IDC_LOGOUT, 166, 48, 50, 14
+    PUSHBUTTON      "Open sign-in page", IDC_OPENAUTH, 220, 48, 96, 14
+    LTEXT           "", IDC_AUTHTXT, 66, 66, 282, 30
+
+    GROUPBOX        "Behaviour", IDC_S_GRP_WORK, 6, 104, 348, 134
+    CONTROL         "Automatic backup after a game closes", IDC_CB_AUTO, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 116, 330, 10
+    CONTROL         "Don't upload while any game is running (jobs wait until it closes)", IDC_CB_PAUSE, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 128, 330, 10
+    CONTROL         "Notifications", IDC_CB_NOTIFY, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 140, 330, 10
+    CONTROL         "Detailed notifications (every game, retries)", IDC_CB_DEBUG, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 24, 152, 318, 10
+    CONTROL         "Show only installed Steam games", IDC_CB_ONLYINST, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 164, 330, 10
+    CONTROL         "Start with Windows", IDC_CB_STARTUP, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 176, 330, 10
+    CONTROL         "On autostart, start hidden in the tray", IDC_CB_MIN, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 188, 330, 10
+    LTEXT           "Backups of each game on Drive:", IDC_S_LBL_KEEP, 12, 205, 130, 8
+    EDITTEXT        IDC_KEEP, 144, 203, 30, 12, ES_NUMBER
+    LTEXT           "Folder size limit (MB, 0 = none):", IDC_S_LBL_MAXMB, 184, 205, 112, 8
+    EDITTEXT        IDC_MAXMB, 298, 203, 50, 12, ES_NUMBER
+    LTEXT           "Start delay (seconds, 0-60):", IDC_S_LBL_DELAY, 12, 221, 130, 8
+    EDITTEXT        IDC_DELAY, 144, 219, 30, 12, ES_NUMBER
+
+    GROUPBOX        "Extra folders with installed games (one per line)", IDC_S_GRP_DIRS, 6, 242, 348, 78
+    EDITTEXT        IDC_GAMEDIRS, 12, 254, 336, 42, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL
+    PUSHBUTTON      "Show detected game folders", IDC_SHOWROOTS, 12, 300, 116, 14
+
+    PUSHBUTTON      "Show hidden games", IDC_UNHIDE, 6, 328, 80, 14
+    PUSHBUTTON      "Safety copies", IDC_SAFETY, 90, 328, 70, 14
+    PUSHBUTTON      "Log", IDC_LOGFILE, 164, 328, 44, 14
+    DEFPUSHBUTTON   "Save", IDOK, 244, 346, 52, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 302, 346, 52, 14
+END
+
+/* ------------------------------------------------------------------ */
+IDD_RESTORE DIALOGEX 0, 0, 320, 220
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Restore save"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_RINFO, 6, 6, 308, 26
+    CONTROL         "", IDC_RLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 6, 36, 308, 156
+    DEFPUSHBUTTON   "Restore selected backup", IDC_RDO, 150, 198, 100, 14
+    PUSHBUTTON      "Close", IDCANCEL, 256, 198, 58, 14
+END
+
+/* ------------------------------------------------------------------ */
+IDD_DELETE DIALOGEX 0, 0, 340, 270
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Delete"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_DINFO, 6, 6, 328, 18
+    GROUPBOX        "Backups on Google Drive", IDC_DGRP_DRIVE, 6, 26, 328, 170
+    CONTROL         "", IDC_DLIST, "SysListView32", LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 12, 38, 316, 134
+    PUSHBUTTON      "Select all", IDC_DSELALL, 12, 177, 60, 14
+    PUSHBUTTON      "Delete selected", IDC_DDEL, 160, 177, 80, 14
+    PUSHBUTTON      "Delete all", IDC_DDELALL, 248, 177, 80, 14
+    GROUPBOX        "This PC", IDC_DGRP_LOCAL, 6, 200, 328, 46
+    LTEXT           "", IDC_DLOCALTXT, 12, 212, 230, 28
+    PUSHBUTTON      "Delete from this PC", IDC_DLOCAL, 248, 214, 80, 14
+    PUSHBUTTON      "Close", IDCANCEL, 276, 250, 58, 14
+END
+
+/* ------------------------------------------------------------------ */
+IDD_PROMPT DIALOGEX 0, 0, 260, 64
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "PC SaveSync"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_PLABEL, 6, 6, 248, 10
+    EDITTEXT        IDC_PEDIT, 6, 20, 248, 12, ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "OK", IDOK, 146, 42, 52, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 202, 42, 52, 14
+END
