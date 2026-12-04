@@ -7,8 +7,8 @@ IDI_APP ICON "app.ico"
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,3,2,0
- PRODUCTVERSION 0,3,2,0
+ FILEVERSION 0,3,4,0
+ PRODUCTVERSION 0,3,4,0
  FILEOS 0x40004
  FILETYPE 0x1
 BEGIN
@@ -17,9 +17,9 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "FileDescription", "PC SaveSync - game save backups to Google Drive"
-            VALUE "FileVersion", "0.3.2"
+            VALUE "FileVersion", "0.3.4"
             VALUE "ProductName", "PC SaveSync"
-            VALUE "ProductVersion", "0.3.2"
+            VALUE "ProductVersion", "0.3.4"
             VALUE "OriginalFilename", "PcSaveSync.exe"
         END
     END
@@ -72,45 +72,47 @@ BEGIN
 END
 
 /* ------------------------------------------------------------------ */
-IDD_SETTINGS DIALOGEX 0, 0, 360, 366
+IDD_SETTINGS DIALOGEX 0, 0, 560, 210
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Settings - PC SaveSync"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    GROUPBOX        "Google Drive", IDC_S_GRP_DRIVE, 6, 4, 348, 96
-    LTEXT           "Client ID", -1, 12, 18, 52, 8
-    EDITTEXT        IDC_CID, 66, 16, 282, 12, ES_AUTOHSCROLL
-    LTEXT           "Client secret", -1, 12, 34, 52, 8
-    EDITTEXT        IDC_CSEC, 66, 32, 282, 12, ES_AUTOHSCROLL | ES_PASSWORD
-    PUSHBUTTON      "Connect to Google Drive", IDC_LOGIN, 66, 48, 96, 14
-    PUSHBUTTON      "Sign out", IDC_LOGOUT, 166, 48, 50, 14
-    PUSHBUTTON      "Open sign-in page", IDC_OPENAUTH, 220, 48, 96, 14
-    LTEXT           "", IDC_AUTHTXT, 66, 66, 282, 30
+    /* lewa kolumna */
+    GROUPBOX        "Google Drive", IDC_S_GRP_DRIVE, 6, 4, 272, 100
+    LTEXT           "Client ID", -1, 12, 18, 50, 8
+    EDITTEXT        IDC_CID, 64, 16, 208, 12, ES_AUTOHSCROLL
+    LTEXT           "Client secret", -1, 12, 34, 50, 8
+    EDITTEXT        IDC_CSEC, 64, 32, 208, 12, ES_AUTOHSCROLL | ES_PASSWORD
+    PUSHBUTTON      "Connect to Google Drive", IDC_LOGIN, 12, 48, 98, 14
+    PUSHBUTTON      "Sign out", IDC_LOGOUT, 114, 48, 50, 14
+    PUSHBUTTON      "Open sign-in page", IDC_OPENAUTH, 168, 48, 104, 14
+    LTEXT           "", IDC_AUTHTXT, 12, 66, 260, 34
 
-    GROUPBOX        "Behaviour", IDC_S_GRP_WORK, 6, 104, 348, 134
-    CONTROL         "Automatic backup after a game closes", IDC_CB_AUTO, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 116, 330, 10
-    CONTROL         "Don't upload while any game is running (jobs wait until it closes)", IDC_CB_PAUSE, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 128, 330, 10
-    CONTROL         "Notifications", IDC_CB_NOTIFY, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 140, 330, 10
-    CONTROL         "Detailed notifications (every game, retries)", IDC_CB_DEBUG, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 24, 152, 318, 10
-    CONTROL         "Show only installed Steam games", IDC_CB_ONLYINST, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 164, 330, 10
-    CONTROL         "Start with Windows", IDC_CB_STARTUP, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 176, 330, 10
-    CONTROL         "On autostart, start hidden in the tray", IDC_CB_MIN, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 12, 188, 330, 10
-    LTEXT           "Backups of each game on Drive:", IDC_S_LBL_KEEP, 12, 205, 130, 8
-    EDITTEXT        IDC_KEEP, 144, 203, 30, 12, ES_NUMBER
-    LTEXT           "Folder size limit (MB, 0 = none):", IDC_S_LBL_MAXMB, 184, 205, 112, 8
-    EDITTEXT        IDC_MAXMB, 298, 203, 50, 12, ES_NUMBER
-    LTEXT           "Start delay (seconds, 0-60):", IDC_S_LBL_DELAY, 12, 221, 130, 8
-    EDITTEXT        IDC_DELAY, 144, 219, 30, 12, ES_NUMBER
+    GROUPBOX        "Extra folders with installed games (one per line)", IDC_S_GRP_DIRS, 6, 108, 272, 76
+    EDITTEXT        IDC_GAMEDIRS, 12, 120, 260, 40, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL
+    PUSHBUTTON      "Show detected game folders", IDC_SHOWROOTS, 12, 164, 120, 14
 
-    GROUPBOX        "Extra folders with installed games (one per line)", IDC_S_GRP_DIRS, 6, 242, 348, 78
-    EDITTEXT        IDC_GAMEDIRS, 12, 254, 336, 42, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL
-    PUSHBUTTON      "Show detected game folders", IDC_SHOWROOTS, 12, 300, 116, 14
+    /* prawa kolumna */
+    GROUPBOX        "Behaviour", IDC_S_GRP_WORK, 284, 4, 270, 150
+    CONTROL         "Automatic backup after a game closes", IDC_CB_AUTO, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 290, 16, 258, 10
+    CONTROL         "Don't upload while a game is running (jobs wait)", IDC_CB_PAUSE, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 290, 28, 258, 10
+    CONTROL         "Notifications", IDC_CB_NOTIFY, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 290, 40, 258, 10
+    CONTROL         "Detailed notifications (every game, retries)", IDC_CB_DEBUG, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 302, 52, 246, 10
+    CONTROL         "Show only installed Steam games", IDC_CB_ONLYINST, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 290, 64, 258, 10
+    CONTROL         "Start with Windows", IDC_CB_STARTUP, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 290, 76, 258, 10
+    CONTROL         "On autostart, start hidden in the tray", IDC_CB_MIN, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 290, 88, 258, 10
+    LTEXT           "Backups of each game on Drive:", IDC_S_LBL_KEEP, 290, 105, 150, 8
+    EDITTEXT        IDC_KEEP, 444, 103, 30, 12, ES_NUMBER
+    LTEXT           "Folder size limit (MB, 0 = none):", IDC_S_LBL_MAXMB, 290, 121, 150, 8
+    EDITTEXT        IDC_MAXMB, 444, 119, 50, 12, ES_NUMBER
+    LTEXT           "Start delay (seconds, 0-60):", IDC_S_LBL_DELAY, 290, 137, 150, 8
+    EDITTEXT        IDC_DELAY, 444, 135, 30, 12, ES_NUMBER
 
-    PUSHBUTTON      "Show hidden games", IDC_UNHIDE, 6, 328, 80, 14
-    PUSHBUTTON      "Safety copies", IDC_SAFETY, 90, 328, 70, 14
-    PUSHBUTTON      "Log", IDC_LOGFILE, 164, 328, 44, 14
-    DEFPUSHBUTTON   "Save", IDOK, 244, 346, 52, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 302, 346, 52, 14
+    PUSHBUTTON      "Show hidden games", IDC_UNHIDE, 284, 162, 84, 14
+    PUSHBUTTON      "Safety copies", IDC_SAFETY, 372, 162, 74, 14
+    PUSHBUTTON      "Log", IDC_LOGFILE, 450, 162, 44, 14
+    DEFPUSHBUTTON   "Save", IDOK, 446, 190, 52, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 502, 190, 52, 14
 END
 
 /* ------------------------------------------------------------------ */

@@ -34,7 +34,6 @@ static HICON g_icon_big, g_icon_small;
 
 /* układ okna (piksele, z WM_INITDIALOG) */
 static int g_init_w, g_init_h;
-static RECT g_r_list, g_r_status, g_r_prog, g_r_stats;
 
 typedef struct { wchar_t id[IDLEN]; COLORREF color; } view_t;
 typedef struct { int id; const wchar_t *en, *pl; } txt_t;
@@ -84,6 +83,24 @@ static void fmt_unix(int64_t t, wchar_t *out, int n) {
 
 static void apply_texts(HWND h, const txt_t *t, int n) {
     for (int i = 0; i < n; i++) SetDlgItemTextW(h, t[i].id, IS_PL ? t[i].pl : t[i].en);
+}
+
+/* okno większe niż ekran (duże skalowanie, TV): zmieść je w obszarze roboczym, góra zawsze widoczna */
+static void fit_to_screen(HWND h) {
+    RECT r;
+    GetWindowRect(h, &r);
+    MONITORINFO mi = { sizeof mi };
+    GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
+    int w = r.right - r.left, hh = r.bottom - r.top;
+    int sw = mi.rcWork.right - mi.rcWork.left, sh = mi.rcWork.bottom - mi.rcWork.top;
+    int x = r.left, y = r.top;
+    if (w > sw) w = sw;
+    if (hh > sh) hh = sh;
+    if (x + w > mi.rcWork.right) x = mi.rcWork.right - w;
+    if (y + hh > mi.rcWork.bottom) y = mi.rcWork.bottom - hh;
+    if (x < mi.rcWork.left) x = mi.rcWork.left;
+    if (y < mi.rcWork.top) y = mi.rcWork.top;
+    SetWindowPos(h, NULL, x, y, w, hh, SWP_NOZORDER);
 }
 
 static bool confirm(HWND owner, const wchar_t *msg) {
@@ -615,6 +632,7 @@ static INT_PTR CALLBACK restore_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                                            L"%s\n%s\nObecny stan zostanie najpierw spakowany do folderu kopii bezpieczeństwa. Zamknij grę (i najlepiej launcher)."),
                      c->e.name, c->e.path);
         SetDlgItemTextW(h, IDC_RINFO, t);
+        fit_to_screen(h);
         swprintf(t, 300, TRW(L"Restore: %s", L"Przywróć: %s"), c->e.name);
         SetWindowTextW(h, t);
         SetDlgItemTextW(h, IDC_RDO, TRW(L"Restore selected backup", L"Przywróć wybraną kopię"));
@@ -686,6 +704,7 @@ static INT_PTR CALLBACK delete_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             { IDCANCEL,       L"Close",                   L"Zamknij" },
         };
         apply_texts(h, T, (int)(sizeof T / sizeof T[0]));
+        fit_to_screen(h);
         wchar_t t[PATHLEN + 300];
         swprintf(t, 300, TRW(L"Delete: %s", L"Usuń: %s"), c->e.name);
         SetWindowTextW(h, t);
@@ -867,8 +886,7 @@ static const txt_t SET_TXT[] = {
     { IDC_OPENAUTH,    L"Open sign-in page",        L"Otwórz stronę logowania" },
     { IDC_S_GRP_WORK,  L"Behaviour",                L"Działanie" },
     { IDC_CB_AUTO,     L"Automatic backup after a game closes", L"Automatyczny backup po zamknięciu gry" },
-    { IDC_CB_PAUSE,    L"Don't upload while any game is running (jobs wait until it closes)",
-                       L"Nie wysyłaj, gdy działa jakakolwiek gra (zadania czekają na jej zamknięcie)" },
+    { IDC_CB_PAUSE,    L"Don't upload while a game is running (jobs wait)", L"Nie wysyłaj, gdy działa gra (zadania czekają)" },
     { IDC_CB_NOTIFY,   L"Notifications",            L"Powiadomienia" },
     { IDC_CB_DEBUG,    L"Detailed notifications (every game, retries)", L"Szczegółowe powiadomienia (każda gra, ponowienia)" },
     { IDC_CB_ONLYINST, L"Show only installed Steam games", L"Pokazuj tylko zainstalowane gry Steam" },
@@ -891,6 +909,7 @@ static INT_PTR CALLBACK settings_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_INITDIALOG: {
         apply_texts(h, SET_TXT, (int)(sizeof SET_TXT / sizeof SET_TXT[0]));
+        fit_to_screen(h);
         SetWindowTextW(h, TRW(L"Settings - PC SaveSync", L"Ustawienia - PC SaveSync"));
         wchar_t t[PATHLEN];
         EnterCriticalSection(&g_cfg_lock);
@@ -1295,18 +1314,29 @@ static void child_rect(int id, RECT *r) {
     MapWindowPoints(NULL, g_hwnd, (POINT *)r, 2);
 }
 
+/* układ liczony od bieżącego rozmiaru okna i kontrolek (działa też po zmianie DPI / skalowania) */
 static void layout(int cx, int cy) {
     if (!g_init_w) return;
-    int dx = cx - g_init_w, dy = cy - g_init_h;
+    RECT m = { 6, 4, 0, 0 };                 /* marginesy w jednostkach okna dialogowego */
+    MapDialogRect(g_hwnd, &m);
+    int mx = m.left, my = m.top;
+    HWND st = GetDlgItem(g_hwnd, IDC_STATUS), pr = GetDlgItem(g_hwnd, IDC_PROGRESS), sl = GetDlgItem(g_hwnd, IDC_LBL_STATS);
+    RECT rl, rs, rp, rt;
+    child_rect(IDC_LIST, &rl);
+    child_rect(IDC_STATUS, &rs);
+    child_rect(IDC_PROGRESS, &rp);
+    child_rect(IDC_LBL_STATS, &rt);
+    int hs = rs.bottom - rs.top, wp = rp.right - rp.left, hp = rp.bottom - rp.top, wt = rt.right - rt.left;
+    int ys = cy - my - hs;                                   /* wiersz stanu przy dolnej krawędzi */
+    int lh = ys - my - rl.top;
+    if (lh < 40) lh = 40;
+    int sw = cx - 3 * mx - wp;
+    if (sw < 40) sw = 40;
     HDWP d = BeginDeferWindowPos(4);
-    d = DeferWindowPos(d, g_list, NULL, g_r_list.left, g_r_list.top,
-                       g_r_list.right - g_r_list.left + dx, g_r_list.bottom - g_r_list.top + dy, SWP_NOZORDER);
-    d = DeferWindowPos(d, GetDlgItem(g_hwnd, IDC_STATUS), NULL, g_r_status.left, g_r_status.top + dy,
-                       g_r_status.right - g_r_status.left + dx, g_r_status.bottom - g_r_status.top, SWP_NOZORDER);
-    d = DeferWindowPos(d, GetDlgItem(g_hwnd, IDC_PROGRESS), NULL, g_r_prog.left + dx, g_r_prog.top + dy, 0, 0,
-                       SWP_NOZORDER | SWP_NOSIZE);
-    d = DeferWindowPos(d, GetDlgItem(g_hwnd, IDC_LBL_STATS), NULL, g_r_stats.left + dx, g_r_stats.top, 0, 0,
-                       SWP_NOZORDER | SWP_NOSIZE);
+    d = DeferWindowPos(d, g_list, NULL, rl.left, rl.top, cx - rl.left - mx, lh, SWP_NOZORDER);
+    d = DeferWindowPos(d, st, NULL, mx, ys, sw, hs, SWP_NOZORDER);
+    d = DeferWindowPos(d, pr, NULL, cx - mx - wp, ys + (hs - hp) / 2, wp, hp, SWP_NOZORDER);
+    d = DeferWindowPos(d, sl, NULL, cx - mx - wt, rt.top, wt, rt.bottom - rt.top, SWP_NOZORDER);
     EndDeferWindowPos(d);
 }
 
@@ -1352,10 +1382,6 @@ static void init_main(HWND h) {
     GetClientRect(h, &rc);
     g_init_w = rc.right;
     g_init_h = rc.bottom;
-    child_rect(IDC_LIST, &g_r_list);
-    child_rect(IDC_STATUS, &g_r_status);
-    child_rect(IDC_PROGRESS, &g_r_prog);
-    child_rect(IDC_LBL_STATS, &g_r_stats);
     RECT wr;
     GetWindowRect(h, &wr);
     int w = (wr.right - wr.left) * 9 / 8, hh = (wr.bottom - wr.top) * 5 / 4;
@@ -1383,10 +1409,24 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w != SIZE_MINIMIZED) layout(LOWORD(l), HIWORD(l));
         return TRUE;
 
+    case WM_DPICHANGED: {                 /* przeniesienie na ekran z innym skalowaniem */
+        RECT *r = (RECT *)l;
+        SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        fit_to_screen(h);
+        return TRUE;
+    }
+
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)l;
         mm->ptMinTrackSize.x = dpi_scale(900);
         mm->ptMinTrackSize.y = dpi_scale(440);
+        /* nigdy większe niż ekran (duże skalowanie na TV) */
+        MONITORINFO mi = { sizeof mi };
+        if (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) {
+            int sw = mi.rcWork.right - mi.rcWork.left, sh = mi.rcWork.bottom - mi.rcWork.top;
+            if (mm->ptMinTrackSize.x > sw) mm->ptMinTrackSize.x = sw;
+            if (mm->ptMinTrackSize.y > sh) mm->ptMinTrackSize.y = sh;
+        }
         return TRUE;
     }
 
