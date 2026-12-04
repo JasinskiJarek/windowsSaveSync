@@ -380,11 +380,124 @@ static void add_steam_cloud(elist_t *L) {
 /* ------------------------------------------------------------------ */
 /* Ubisoft Connect                                                     */
 /* ------------------------------------------------------------------ */
+/* Nazwy gier z pamięci podręcznej launchera: cache\configuration\configurations.
+ * Format (protobuf): repeated { uint32 uplay_id = 1; uint32 install_id = 2; string yaml = 3; } = pole 1.
+ * W YAML: "root:\n  name: ..." albo klucz tłumaczenia "l1" z sekcji "localizations: default:". */
+static bool pb_varint(const unsigned char **p, const unsigned char *end, uint64_t *v) {
+    *v = 0;
+    for (int sh = 0; *p < end && sh < 64; sh += 7) {
+        unsigned char c = *(*p)++;
+        *v |= (uint64_t)(c & 0x7f) << sh;
+        if (!(c & 0x80)) return true;
+    }
+    return false;
+}
+
+/* wartość "klucz: wartość" z linii o danym wcięciu, w obrębie [s, e) */
+static bool yaml_val(const char *s, const char *e, const char *key, int indent, char *out, size_t n) {
+    size_t kl = strlen(key);
+    for (const char *ln = s; ln && ln < e; ) {
+        const char *nl = memchr(ln, '\n', (size_t)(e - ln));
+        const char *le = nl ? nl : e;
+        int ind = 0;
+        while (ln + ind < le && ln[ind] == ' ') ind++;
+        if (ind == indent && (size_t)(le - ln - ind) > kl && !strncmp(ln + ind, key, kl) && ln[ind + kl] == ':') {
+            const char *v = ln + ind + kl + 1;
+            while (v < le && *v == ' ') v++;
+            const char *ve = le;
+            while (ve > v && (ve[-1] == '\r' || ve[-1] == ' ')) ve--;
+            if (ve - v >= 2 && (*v == '"' || *v == '\'') && ve[-1] == *v) { v++; ve--; }
+            size_t l = (size_t)(ve - v) < n - 1 ? (size_t)(ve - v) : n - 1;
+            memcpy(out, v, l);
+            out[l] = 0;
+            return l > 0;
+        }
+        ln = nl ? nl + 1 : NULL;
+    }
+    return false;
+}
+
+static const char *yaml_section(const char *s, const char *e, const char *hdr) {
+    size_t hl = strlen(hdr);
+    for (const char *p = s; p && p < e; ) {
+        if ((size_t)(e - p) > hl && !strncmp(p, hdr, hl)) return p + hl;
+        const char *nl = memchr(p, '\n', (size_t)(e - p));
+        p = nl ? nl + 1 : NULL;
+    }
+    return NULL;
+}
+
+static bool ubi_yaml_name(const char *y, size_t yl, char *out, size_t n) {
+    const char *e = y + yl;
+    const char *root = yaml_section(y, e, "root:");
+    if (!root) return false;
+    char nm[256];
+    if (!yaml_val(root, e, "name", 2, nm, sizeof nm)) return false;
+    bool key = nm[0] == 'l' && nm[1];
+    for (const char *c = nm + 1; key && *c; c++) if (*c < '0' || *c > '9') key = false;
+    if (key) {                                     /* "l1" -> localizations: default: l1: Nazwa */
+        const char *loc = yaml_section(y, e, "localizations:");
+        const char *def = loc ? strstr(loc, "  default:") : NULL;
+        if (!def || def >= e || !yaml_val(def, e, nm, 4, out, n)) return false;
+        return true;
+    }
+    snprintf(out, n, "%s", nm);
+    return true;
+}
+
+/* uzupełnia names[i] dla ids[i] (puste = brak); zwraca liczbę znalezionych */
+static int ubi_cache_names(const wchar_t *launcher, wchar_t (*ids)[IDLEN], wchar_t (*names)[128], int nids) {
+    wchar_t f[PATHLEN];
+    swprintf(f, PATHLEN, L"%s\\cache\\configuration\\configurations", launcher);
+    size_t len = 0;
+    char *data = read_file_w(f, &len);
+    if (!data) return 0;
+    int found = 0;
+    const unsigned char *p = (const unsigned char *)data, *end = p + len;
+    while (p < end && found < nids) {
+        uint64_t tag, l;
+        if (!pb_varint(&p, end, &tag)) break;
+        if ((tag & 7) != 2) {                       /* nieoczekiwany typ - nie umiemy dalej czytać */
+            if ((tag & 7) == 0 && pb_varint(&p, end, &l)) continue;
+            break;
+        }
+        if (!pb_varint(&p, end, &l) || l > (uint64_t)(end - p)) break;
+        const unsigned char *m = p, *me = p + l;
+        p = me;
+        if ((tag >> 3) != 1) continue;
+        uint64_t uid = 0;
+        const char *yaml = NULL;
+        size_t yl = 0;
+        while (m < me) {                            /* pola wpisu */
+            uint64_t t2, v;
+            if (!pb_varint(&m, me, &t2)) break;
+            if ((t2 & 7) == 0) { if (!pb_varint(&m, me, &v)) break; if ((t2 >> 3) == 1) uid = v; }
+            else if ((t2 & 7) == 2) {
+                if (!pb_varint(&m, me, &v) || v > (uint64_t)(me - m)) break;
+                if ((t2 >> 3) == 3) { yaml = (const char *)m; yl = (size_t)v; }
+                m += v;
+            } else break;
+        }
+        if (!uid || !yaml) continue;
+        wchar_t wid[IDLEN];
+        swprintf(wid, IDLEN, L"%llu", (unsigned long long)uid);
+        for (int i = 0; i < nids; i++) {
+            if (names[i][0] || wcscmp(ids[i], wid)) continue;
+            char nm[256];
+            if (ubi_yaml_name(yaml, yl, nm, sizeof nm)) { u2w(nm, names[i], 128); found++; }
+        }
+    }
+    free(data);
+    return found;
+}
+
 static void add_ubisoft(elist_t *L) {
     wchar_t dir[PATHLEN];
     if (!reg_str(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher", L"InstallDir", dir, PATHLEN))
         wcscpy(dir, L"C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher");
     for (wchar_t *p = dir; *p; p++) if (*p == L'/') *p = L'\\';
+    size_t dl = wcslen(dir);
+    while (dl && dir[dl - 1] == L'\\') dir[--dl] = 0;
     wchar_t saves[PATHLEN];
     path_join(saves, dir, L"savegames");
     if (!dir_exists(saves)) return;
@@ -392,27 +505,61 @@ static void add_ubisoft(elist_t *L) {
     HKEY k = NULL;
     RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs", 0, KEY_READ, &k);
 
+    /* wszystkie foldery gier: konto\id */
     dirs_t accs = list_dirs(saves);
-    for (int a = 0; a < accs.n; a++) {
-        dirs_t games = list_dirs(accs.v[a]);
-        for (int g = 0; g < games.n; g++) {
-            const wchar_t *id = path_name(games.v[g]);
-            wchar_t label[128], inst[PATHLEN];
-            swprintf(label, 128, TRW(L"Ubisoft – game %s", L"Ubisoft – gra %s"), id);
-            if (k) {
-                DWORD bytes = sizeof inst;
-                if (RegGetValueW(k, id, L"InstallDir", RRF_RT_REG_SZ, NULL, inst, &bytes) == ERROR_SUCCESS && inst[0]) {
-                    for (wchar_t *p = inst; *p; p++) if (*p == L'/') *p = L'\\';
-                    size_t l = wcslen(inst);
-                    while (l && inst[l - 1] == L'\\') inst[--l] = 0;
-                    wcsncpy(label, path_name(inst), 127);
-                    label[127] = 0;
-                }
+    int total = 0;
+    dirs_t *games = (dirs_t *)calloc((size_t)(accs.n ? accs.n : 1), sizeof(dirs_t));
+    for (int a = 0; games && a < accs.n; a++) { games[a] = list_dirs(accs.v[a]); total += games[a].n; }
+    wchar_t (*ids)[IDLEN] = (wchar_t (*)[IDLEN])calloc((size_t)(total ? total : 1), sizeof(*ids));
+    wchar_t (*names)[128] = (wchar_t (*)[128])calloc((size_t)(total ? total : 1), sizeof(*names));
+    if (!games || !ids || !names) goto out;
+
+    int n = 0, missing = 0;
+    for (int a = 0; a < accs.n; a++)
+        for (int g = 0; g < games[a].n; g++, n++) {
+            const wchar_t *id = path_name(games[a].v[g]);
+            wcsncpy(ids[n], id, IDLEN - 1);
+            /* 1. zainstalowana gra: nazwa folderu instalacji */
+            wchar_t inst[PATHLEN];
+            DWORD bytes = sizeof inst;
+            if (k && RegGetValueW(k, id, L"InstallDir", RRF_RT_REG_SZ, NULL, inst, &bytes) == ERROR_SUCCESS && inst[0]) {
+                for (wchar_t *p = inst; *p; p++) if (*p == L'/') *p = L'\\';
+                size_t l = wcslen(inst);
+                while (l && inst[l - 1] == L'\\') inst[--l] = 0;
+                wcsncpy(names[n], path_name(inst), 127);
             }
-            add(L, label, L"Ubisoft Connect", games.v[g], 3);
+            if (!names[n][0]) missing++;
         }
-        free_dirs(&games);
+    /* 2. pamięć podręczna launchera (także gry odinstalowane) */
+    if (missing) ubi_cache_names(dir, ids, names, n);
+
+    /* 3. nazwy zapamiętane wcześniej; nowe - zapamiętaj ("ubi:<id>") */
+    EnterCriticalSection(&g_cfg_lock);
+    for (int i = 0; i < n; i++) {
+        char key[16], u[IDLEN];
+        w2u(ids[i], u, sizeof u);
+        snprintf(key, sizeof key, "ubi:%.11s", u);
+        if (names[i][0]) cfg_set_name(key, names[i]);
+        else {
+            const wchar_t *cn = cfg_name(key);
+            if (cn) wcsncpy(names[i], cn, 127);
+        }
     }
+    LeaveCriticalSection(&g_cfg_lock);
+
+    n = 0;
+    for (int a = 0; a < accs.n; a++)
+        for (int g = 0; g < games[a].n; g++, n++) {
+            wchar_t label[128];
+            if (names[n][0]) wcsncpy(label, names[n], 127), label[127] = 0;
+            else swprintf(label, 128, TRW(L"Ubisoft – game %s", L"Ubisoft – gra %s"), ids[n]);
+            add(L, label, L"Ubisoft Connect", games[a].v[g], 3);
+        }
+out:
+    for (int a = 0; games && a < accs.n; a++) free_dirs(&games[a]);
+    free(games);
+    free(ids);
+    free(names);
     free_dirs(&accs);
     if (k) RegCloseKey(k);
 }

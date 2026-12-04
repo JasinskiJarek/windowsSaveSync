@@ -486,6 +486,15 @@ static void update_status(void) {
     EnableWindow(GetDlgItem(g_hwnd, IDC_USAGE), g_drive_ok);
 
     HWND prog = GetDlgItem(g_hwnd, IDC_PROGRESS);
+    /* prędkość: średnia od początku bieżącej operacji */
+    static wchar_t sp_op[192];
+    static ULONGLONG sp_t0;
+    static uint64_t sp_d0;
+    if (wcscmp(sp_op, st.op) || st.done < sp_d0) {
+        wcscpy(sp_op, st.op);
+        sp_t0 = GetTickCount64();
+        sp_d0 = st.done;
+    }
     if (st.busy) {
         wchar_t d[32], tt[32];
         if (st.total) {
@@ -498,6 +507,15 @@ static void update_status(void) {
                 swprintf(tt, 32, L"%llu", (unsigned long long)st.total);
             }
             swprintf(t, 400, L"%s  —  %s / %s", st.op, d, tt);
+            double el = (double)(GetTickCount64() - sp_t0) / 1000.0;
+            if (st.total > 100000 && el >= 2 && st.done > sp_d0) {
+                double bps = (double)(st.done - sp_d0) / el;
+                double left = (double)(st.total - st.done) / bps;
+                wchar_t sp[80];
+                if (left >= 90) swprintf(sp, 80, L"  ·  %.1f MB/s  ·  ~%.0f min", bps / 1048576.0, left / 60.0);
+                else swprintf(sp, 80, L"  ·  %.1f MB/s  ·  ~%.0f s", bps / 1048576.0, left);
+                wcsncat(t, sp, 399 - wcslen(t));
+            }
             SendMessageW(prog, PBM_SETRANGE32, 0, 1000);
             SendMessageW(prog, PBM_SETPOS, (WPARAM)(st.done * 1000 / st.total), 0);
         } else {

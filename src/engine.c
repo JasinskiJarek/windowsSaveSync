@@ -469,7 +469,9 @@ static int do_sync_one(const wchar_t *id, bool manual) {
     swprintf(op, 192, TRW(L"Uploading: %s", L"Wysyłanie: %s"), e.name);
     set_op(op);
     wchar_t err[256] = L"";
+    ULONGLONG t0 = GetTickCount64();
     int rc = drive_upload(&e, tar, err, 256);
+    double secs = (double)(GetTickCount64() - t0) / 1000.0;
     WIN32_FILE_ATTRIBUTE_DATA fa;
     uint64_t tsz = 0;
     if (GetFileAttributesExW(tar, GetFileExInfoStandard, &fa)) tsz = ((uint64_t)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
@@ -500,9 +502,11 @@ static int do_sync_one(const wchar_t *id, bool manual) {
 
     wchar_t sz[32];
     fmt_size(tsz, sz, 32);
-    swprintf(m, 300, TRW(L"Uploaded %s", L"Wysłano %s"), sz);
+    if (secs > 0.5) swprintf(m, 300, TRW(L"Uploaded %s · %.1f MB/s", L"Wysłano %s · %.1f MB/s"), sz, (double)tsz / 1048576.0 / secs);
+    else swprintf(m, 300, TRW(L"Uploaded %s", L"Wysłano %s"), sz);
     entry_state(id, ST_OK, m);
-    log_w(TRW(L"Backup OK: %s", L"Backup OK: %s"), e.name);
+    log_w(TRW(L"Backup OK: %s (%s in %.0f s, %.1f MB/s)", L"Backup OK: %s (%s w %.0f s, %.1f MB/s)"),
+          e.name, sz, secs, secs > 0.5 ? (double)tsz / 1048576.0 / secs : 0.0);
     swprintf(m, 300, TRW(L"Saved to Google Drive: %s", L"Zapisano na Google Drive: %s"), e.name);
     notify(manual ? N_OK : N_DEBUG, m);
     return 0;

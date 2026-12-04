@@ -271,7 +271,9 @@ static int ensure_folder(char *folder, size_t fn) {
 }
 
 /* ---------------- upload: kawałki po 16 MB w jednej sesji, wznawianie ---------------- */
-#define UPLOAD_CHUNK (16ull * 1024 * 1024)     /* wielokrotność 256 KB */
+/* 64 MB: mniej przerw między kawałkami (każdy to osobne żądanie i czekanie na odpowiedź Google);
+ * dane idą strumieniowo z pliku, więc rozmiar kawałka nie zwiększa zużycia RAM */
+#define UPLOAD_CHUNK (64ull * 1024 * 1024)     /* wielokrotność 256 KB */
 
 retry_fn g_upload_retry;
 
