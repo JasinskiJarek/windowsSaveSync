@@ -19,6 +19,9 @@ typedef struct {
     HANDLE   h;
     char    *buf;
     uint64_t done, total, shown;
+    const wchar_t *excl;                 /* pomijane pliki */
+    char    *obuf;                       /* bufor zapisu - tysiące małych plików = mniej wywołań systemu */
+    DWORD    olen;
     progress_fn prog;
     int      err;
 } tw_t;
@@ -30,10 +33,24 @@ static void oct(char *dst, size_t n, uint64_t v) {
     dst[n - 1] = 0;
 }
 
-static void tw_write(tw_t *w, const void *p, DWORD n) {
+#define OBUFSZ (1024 * 1024)
+
+static void tw_flush(tw_t *w) {
     DWORD wr;
+    if (!w->err && w->olen && (!WriteFile(w->h, w->obuf, w->olen, &wr, NULL) || wr != w->olen)) w->err = 1;
+    w->olen = 0;
+}
+
+static void tw_write(tw_t *w, const void *p, DWORD n) {
     if (w->err) return;
-    if (!WriteFile(w->h, p, n, &wr, NULL) || wr != n) w->err = 1;
+    if (w->olen + n > OBUFSZ) tw_flush(w);
+    if (n >= OBUFSZ) {                                   /* duży blok - bez kopiowania */
+        DWORD wr;
+        if (!WriteFile(w->h, p, n, &wr, NULL) || wr != n) w->err = 1;
+        return;
+    }
+    memcpy(w->obuf + w->olen, p, n);
+    w->olen += n;
 }
 
 static void tw_pad(tw_t *w, uint64_t size) {
@@ -82,6 +99,7 @@ static void tw_tree(tw_t *w, const wchar_t *dir, const char *rel) {
         if (w->err) break;
         if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        if (path_excluded(w->excl, fd.cFileName, (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)) continue;
         wchar_t sub[PATHLEN];
         path_join(sub, dir, fd.cFileName);
         char un[PATHLEN * 3], r2[PATHLEN * 3];
@@ -122,6 +140,38 @@ static void tw_tree(tw_t *w, const wchar_t *dir, const char *rel) {
     FindClose(f);
 }
 
+#ifndef FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+#define FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS 0x00400000
+#endif
+#ifndef FILE_ATTRIBUTE_RECALL_ON_OPEN
+#define FILE_ATTRIBUTE_RECALL_ON_OPEN 0x00040000
+#endif
+#define CLOUD_ATTRS (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE)
+
+uint64_t cloud_only_bytes(const wchar_t *dir, const wchar_t *excl, int *files) {
+    wchar_t pat[PATHLEN];
+    swprintf(pat, PATHLEN, L"%s\\*", dir);
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileExW(pat, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    uint64_t b = 0;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        if (path_excluded(excl, fd.cFileName, (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)) continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+            wchar_t sub[PATHLEN];
+            path_join(sub, dir, fd.cFileName);
+            b += cloud_only_bytes(sub, excl, files);
+        } else if (fd.dwFileAttributes & CLOUD_ATTRS) {
+            b += ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+            (*files)++;
+        }
+    } while (FindNextFileW(f, &fd));
+    FindClose(f);
+    return b;
+}
+
 int tar_pack(const entry_t *e, const wchar_t *tar_path, progress_fn prog) {
     entry_t tmp = *e;
     entry_fingerprint(&tmp);
@@ -129,11 +179,17 @@ int tar_pack(const entry_t *e, const wchar_t *tar_path, progress_fn prog) {
     tw_t w;
     memset(&w, 0, sizeof w);
     w.buf = (char *)malloc(BUFSZ);
-    if (!w.buf) return -1;
+    w.obuf = (char *)malloc(OBUFSZ);
+    wchar_t *excl = (wchar_t *)malloc(sizeof(wchar_t) * EXCL_LEN);
+    if (!w.buf || !w.obuf || !excl) { free(w.buf); free(w.obuf); free(excl); return -1; }
+    EnterCriticalSection(&g_cfg_lock);
+    wcscpy(excl, g_cfg.exclude);
+    LeaveCriticalSection(&g_cfg_lock);
+    w.excl = excl;
     /* TEMPORARY: Windows trzyma plik w pamięci podręcznej (zaraz jest czytany do wysłania i kasowany) */
     w.h = CreateFileW(tar_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
                       FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-    if (w.h == INVALID_HANDLE_VALUE) { free(w.buf); return -1; }
+    if (w.h == INVALID_HANDLE_VALUE) { free(w.buf); free(w.obuf); free(excl); return -1; }
     w.total = tmp.size;
     w.prog = prog;
 
@@ -166,8 +222,11 @@ int tar_pack(const entry_t *e, const wchar_t *tar_path, progress_fn prog) {
 
     static const char zero[1024];
     tw_write(&w, zero, sizeof zero);
+    tw_flush(&w);
     CloseHandle(w.h);                 /* bez FlushFileBuffers - plik tymczasowy */
     free(w.buf);
+    free(w.obuf);
+    free(excl);
     if (w.err) { DeleteFileW(tar_path); return -1; }
     return 0;
 }
@@ -317,6 +376,30 @@ static int extract(const entry_t *e, const wchar_t *tar_path, const wchar_t *dst
     return rc;
 }
 
+/* przenosi pomijane pliki/foldery (nie ma ich w kopii) ze starego folderu do przywróconego */
+static void keep_excluded(const wchar_t *from, const wchar_t *to, const wchar_t *excl) {
+    wchar_t pat[PATHLEN];
+    swprintf(pat, PATHLEN, L"%s\\*", from);
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileExW(pat, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
+    if (f == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        bool dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        wchar_t src[PATHLEN], dst[PATHLEN];
+        path_join(src, from, fd.cFileName);
+        path_join(dst, to, fd.cFileName);
+        if (path_excluded(excl, fd.cFileName, dir)) {
+            mkdirs_w(to);
+            if (!dir || !dir_exists(dst)) MoveFileExW(src, dst, 0);
+        } else if (dir) {
+            keep_excluded(src, dst, excl);
+        }
+    } while (FindNextFileW(f, &fd));
+    FindClose(f);
+}
+
 int tar_restore(const entry_t *e, const wchar_t *tar_path, const wchar_t *safety_path,
                 progress_fn prog, wchar_t *err, int errn) {
     err[0] = 0;
@@ -358,6 +441,16 @@ int tar_restore(const entry_t *e, const wchar_t *tar_path, const wchar_t *safety
         rm_rf_w(tmp);
         swprintf(err, errn, TRW(L"Cannot replace the folder (error %lu)", L"Nie mogę podmienić folderu (błąd %lu)"), le);
         return -1;
+    }
+    if (moved) {
+        wchar_t *excl = (wchar_t *)malloc(sizeof(wchar_t) * EXCL_LEN);
+        if (excl) {
+            EnterCriticalSection(&g_cfg_lock);
+            wcscpy(excl, g_cfg.exclude);
+            LeaveCriticalSection(&g_cfg_lock);
+            keep_excluded(old, e->path, excl);       /* cache shaderów itp. nie było w kopii - zostaw stare */
+            free(excl);
+        }
     }
     rm_rf_w(old);
     return 0;

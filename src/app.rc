@@ -7,8 +7,8 @@ IDI_APP ICON "app.ico"
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,3,5,0
- PRODUCTVERSION 0,3,5,0
+ FILEVERSION 0,3,7,0
+ PRODUCTVERSION 0,3,7,0
  FILEOS 0x40004
  FILETYPE 0x1
 BEGIN
@@ -17,9 +17,9 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "FileDescription", "PC SaveSync - game save backups to Google Drive"
-            VALUE "FileVersion", "0.3.5"
+            VALUE "FileVersion", "0.3.7"
             VALUE "ProductName", "PC SaveSync"
-            VALUE "ProductVersion", "0.3.5"
+            VALUE "ProductVersion", "0.3.7"
             VALUE "OriginalFilename", "PcSaveSync.exe"
         END
     END
@@ -72,7 +72,7 @@ BEGIN
 END
 
 /* ------------------------------------------------------------------ */
-IDD_SETTINGS DIALOGEX 0, 0, 560, 210
+IDD_SETTINGS DIALOGEX 0, 0, 560, 250
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Settings - PC SaveSync"
 FONT 9, "Segoe UI", 400, 0, 0x1
@@ -91,6 +91,11 @@ BEGIN
     GROUPBOX        "Extra folders with installed games (one per line)", IDC_S_GRP_DIRS, 6, 108, 272, 76
     EDITTEXT        IDC_GAMEDIRS, 12, 120, 260, 40, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL
     PUSHBUTTON      "Show detected game folders", IDC_SHOWROOTS, 12, 164, 120, 14
+
+    GROUPBOX        "Skip in backups (cache, logs)", IDC_S_GRP_EXCL, 6, 188, 548, 40
+    EDITTEXT        IDC_EXCLUDE, 12, 200, 476, 12, ES_AUTOHSCROLL
+    PUSHBUTTON      "Default", IDC_EXCL_RESET, 494, 199, 54, 14
+    LTEXT           "Patterns separated by ;   *.ext = files,  Name\\ = whole folder (e.g. ShaderCache\\)", IDC_S_LBL_EXCL, 12, 215, 536, 10
 
     /* prawa kolumna */
     GROUPBOX        "Behaviour", IDC_S_GRP_WORK, 284, 4, 270, 150
@@ -111,8 +116,8 @@ BEGIN
     PUSHBUTTON      "Show hidden games", IDC_UNHIDE, 284, 162, 84, 14
     PUSHBUTTON      "Safety copies", IDC_SAFETY, 372, 162, 74, 14
     PUSHBUTTON      "Log", IDC_LOGFILE, 450, 162, 44, 14
-    DEFPUSHBUTTON   "Save", IDOK, 446, 190, 52, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 502, 190, 52, 14
+    DEFPUSHBUTTON   "Save", IDOK, 446, 232, 52, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 502, 232, 52, 14
 END
 
 /* ------------------------------------------------------------------ */

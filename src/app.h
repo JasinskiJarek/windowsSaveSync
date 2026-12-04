@@ -19,7 +19,7 @@
 #include <wchar.h>
 
 #define APP_NAME     L"PC SaveSync"
-#define APP_VERSION  "0.3.5"
+#define APP_VERSION  "0.3.7"
 #define PATHLEN      1024
 #define IDLEN        20
 
@@ -55,6 +55,10 @@ int  write_file_atomic_w(const wchar_t *p, const void *data, size_t len);
 void path_join(wchar_t *out, const wchar_t *a, const wchar_t *b);   /* out: PATHLEN */
 const wchar_t *path_name(const wchar_t *p);              /* ostatni element */
 bool dir_has_files(const wchar_t *p, bool recursive);
+/* pomijane pliki/foldery: wzorce rozdzielone ";", "nazwa\\" = folder (np. "*.mcache;ShaderCache\\") */
+bool path_excluded(const wchar_t *excl, const wchar_t *name, bool dir);
+bool path_inside(const wchar_t *child, const wchar_t *parent);   /* child w parent (bez wielkości liter, / = \\) */
+bool path_related(const wchar_t *a, const wchar_t *b);           /* ta sama ścieżka albo jedna w drugiej */
 
 uint64_t fnv1a(uint64_t h, const void *data, size_t n);
 int64_t  unix_now(void);
@@ -83,6 +87,9 @@ const char *json_arr_next(const char *elem);
 #define MAX_SYNCED   1024
 #define MAX_RENAMED  256
 #define MAX_NAMES    512
+#define EXCL_LEN     1024
+#define EXCL_DEFAULT L"*.mcache;*.log;*.dmp;*.tmp;ShaderCache\\;Shaders\\;Cache\\;Caches\\;GPUCache\\;DXCache\\;" \
+                     L"PipelineCache\\;Logs\\;CrashDumps\\;CrashReports\\;Crashes\\"
 
 typedef struct { wchar_t name[128]; wchar_t path[PATHLEN]; } custom_t;
 typedef struct { wchar_t id[IDLEN]; uint64_t fp; int64_t ts; } synced_t;
@@ -101,6 +108,7 @@ typedef struct {
     int debug;                   /* szczegółowe powiadomienia */
     int only_installed;          /* ukryj save'y odinstalowanych gier Steam */
     int start_delay;             /* sekundy (0-60) czekania po starcie */
+    wchar_t exclude[EXCL_LEN];   /* pomijane pliki (cache shaderów, logi...) */
     int sort;                    /* 0 ostatni zapis, 1 ostatni backup, 2 nazwa, 3 rozmiar, 4 miejsce na Drive */
 
     custom_t  custom[MAX_CUSTOM];      int ncustom;
@@ -164,6 +172,8 @@ void steam_libraries(wchar_t libs[][PATHLEN], int *n, int max);
 bool steam_installed(const char *appid);           /* jest appmanifest_<appid>.acf */
 
 int  tar_pack(const entry_t *e, const wchar_t *tar_path, progress_fn prog);
+/* pliki tylko w chmurze (OneDrive "na żądanie" itp.) - odczyt = pobieranie z internetu */
+uint64_t cloud_only_bytes(const wchar_t *dir, const wchar_t *excl, int *files);
 int  tar_restore(const entry_t *e, const wchar_t *tar_path, const wchar_t *safety_path,
                  progress_fn prog, wchar_t *err, int errn);
 

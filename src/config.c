@@ -23,6 +23,7 @@ static void defaults(void) {
     g_cfg.max_mb = 1024;
     strcpy(g_cfg.lang, "en");
     g_cfg.only_installed = 1;
+    wcscpy(g_cfg.exclude, EXCL_DEFAULT);
 }
 
 /* ---------------- DPAPI ---------------- */
@@ -97,6 +98,7 @@ static void kv(char *k, char *v) {
     else if (!strcmp(k, "only_installed")) g_cfg.only_installed = atoi(v);
     else if (!strcmp(k, "start_delay")) g_cfg.start_delay = atoi(v);
     else if (!strcmp(k, "sort")) g_cfg.sort = atoi(v);
+    else if (!strcmp(k, "exclude")) u2w(v, g_cfg.exclude, EXCL_LEN);
     else if (!strcmp(k, "name") && g_cfg.nnames < MAX_NAMES) {
         char *bar = strchr(v, '|');
         if (!bar || bar - v >= 16) return;
@@ -177,6 +179,8 @@ void config_save(void) {
               g_cfg.keep_versions, g_cfg.poll_seconds, g_cfg.max_mb);
     sb_printf(&s, "lang=%s\r\ndebug=%d\r\nonly_installed=%d\r\nstart_delay=%d\r\nsort=%d\r\n",
               g_cfg.lang, g_cfg.debug, g_cfg.only_installed, g_cfg.start_delay, g_cfg.sort);
+    w2u(g_cfg.exclude, u, sizeof u);
+    sb_printf(&s, "exclude=%s\r\n", u);
     for (int i = 0; i < g_cfg.nnames; i++) {
         char n[400];
         w2u(g_cfg.names[i].name, n, sizeof n);

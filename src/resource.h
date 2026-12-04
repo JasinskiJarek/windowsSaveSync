@@ -66,6 +66,10 @@
 #define IDC_S_LBL_KEEP   1133
 #define IDC_S_LBL_MAXMB  1134
 #define IDC_S_LBL_DELAY  1135
+#define IDC_EXCLUDE      1136
+#define IDC_S_GRP_EXCL   1137
+#define IDC_S_LBL_EXCL   1138
+#define IDC_EXCL_RESET   1139
 
 /* przywracanie */
 #define IDC_RINFO        1201

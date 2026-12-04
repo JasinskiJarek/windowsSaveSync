@@ -6,9 +6,11 @@
 #include <string.h>
 #include <stdarg.h>
 #include <ctype.h>
+#include <wctype.h>
 #include <initguid.h>      /* definicje FOLDERID_* w tym pliku */
 #include <knownfolders.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 
 wchar_t g_dir_roaming[PATHLEN];
 wchar_t g_dir_local[PATHLEN];
@@ -206,6 +208,57 @@ int write_file_atomic_w(const wchar_t *p, const void *data, size_t len) {
     CloseHandle(h);
     if (!ok) { DeleteFileW(tmp); return -1; }
     return MoveFileExW(tmp, p, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : -1;
+}
+
+static size_t path_len_trim(const wchar_t *p) {
+    size_t l = wcslen(p);
+    while (l > 3 && (p[l - 1] == L'\\' || p[l - 1] == L'/')) l--;
+    return l;
+}
+
+static bool sep(wchar_t c) { return c == L'\\' || c == L'/'; }
+
+static bool path_prefix_eq(const wchar_t *a, const wchar_t *b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        wchar_t x = a[i], y = b[i];
+        if (sep(x) && sep(y)) continue;
+        if (towlower(x) != towlower(y)) return false;
+    }
+    return true;
+}
+
+bool path_inside(const wchar_t *child, const wchar_t *parent) {
+    size_t pl = path_len_trim(parent), cl = path_len_trim(child);
+    if (!pl || cl <= pl || !path_prefix_eq(child, parent, pl)) return false;
+    return sep(child[pl]) || sep(parent[pl - 1]);
+}
+
+bool path_related(const wchar_t *a, const wchar_t *b) {
+    size_t al = path_len_trim(a), bl = path_len_trim(b);
+    if (al && al == bl && path_prefix_eq(a, b, al)) return true;
+    return path_inside(a, b) || path_inside(b, a);
+}
+
+bool path_excluded(const wchar_t *excl, const wchar_t *name, bool dir) {
+    if (!excl) return false;
+    const wchar_t *p = excl;
+    while (*p) {
+        while (*p == L';' || *p == L' ') p++;
+        const wchar_t *e = p;
+        while (*e && *e != L';') e++;
+        size_t l = (size_t)(e - p);
+        while (l && p[l - 1] == L' ') l--;
+        if (l && l < 128) {
+            wchar_t pat[128];
+            wmemcpy(pat, p, l);
+            pat[l] = 0;
+            bool dpat = pat[l - 1] == L'\\' || pat[l - 1] == L'/';
+            if (dpat) pat[--l] = 0;
+            if (l && dpat == dir && PathMatchSpecW(name, pat)) return true;   /* bez rozróżniania wielkości liter */
+        }
+        p = e;
+    }
+    return false;
 }
 
 void path_join(wchar_t *out, const wchar_t *a, const wchar_t *b) {

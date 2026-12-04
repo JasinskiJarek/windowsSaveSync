@@ -22,7 +22,7 @@ void make_id(const wchar_t *path, wchar_t out[IDLEN]) {
     swprintf(out, IDLEN, L"e%016llx", (unsigned long long)h);
 }
 
-static void fp_walk(const wchar_t *dir, const wchar_t *rel, uint64_t *h, uint64_t *size, int *files, int64_t *maxmt) {
+static void fp_walk(const wchar_t *dir, const wchar_t *rel, const wchar_t *excl, uint64_t *h, uint64_t *size, int *files, int64_t *maxmt) {
     wchar_t pat[PATHLEN];
     swprintf(pat, PATHLEN, L"%s\\*", dir);
     WIN32_FIND_DATAW fd;
@@ -31,11 +31,12 @@ static void fp_walk(const wchar_t *dir, const wchar_t *rel, uint64_t *h, uint64_
     do {
         if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        if (path_excluded(excl, fd.cFileName, (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)) continue;
         wchar_t sub[PATHLEN], r2[PATHLEN];
         path_join(sub, dir, fd.cFileName);
         if (*rel) swprintf(r2, PATHLEN, L"%s\\%s", rel, fd.cFileName);
         else wcsncpy(r2, fd.cFileName, PATHLEN - 1), r2[PATHLEN - 1] = 0;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { fp_walk(sub, r2, h, size, files, maxmt); continue; }
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { fp_walk(sub, r2, excl, h, size, files, maxmt); continue; }
         CharLowerW(r2);
         uint64_t fsz = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
         uint64_t mt = ((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
@@ -55,7 +56,14 @@ void entry_fingerprint(entry_t *e) {
     uint64_t h = 0x5EED, sz = 0;
     int n = 0;
     int64_t mt = 0;
-    fp_walk(e->path, L"", &h, &sz, &n, &mt);
+    wchar_t *excl = (wchar_t *)malloc(sizeof(wchar_t) * EXCL_LEN);
+    if (excl) {
+        EnterCriticalSection(&g_cfg_lock);
+        wcscpy(excl, g_cfg.exclude);
+        LeaveCriticalSection(&g_cfg_lock);
+    }
+    fp_walk(e->path, L"", excl, &h, &sz, &n, &mt);
+    free(excl);
     e->fp = h;
     e->size = sz;
     e->files = n;
@@ -566,8 +574,23 @@ out:
 
 /* ------------------------------------------------------------------ */
 static bool is_inside(const wchar_t *child, const wchar_t *parent) {
-    size_t pl = wcslen(parent);
-    return wcslen(child) > pl && !_wcsnicmp(child, parent, pl) && child[pl] == L'\\';
+    return path_inside(child, parent);
+}
+
+/* rzeczywista ścieżka folderu: rozwija dowiązania/junction (np. Dokumenty przeniesione na inny dysk) */
+static void canon_path(const wchar_t *p, wchar_t *out) {
+    HANDLE h = CreateFileW(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    DWORD n = 0;
+    if (h != INVALID_HANDLE_VALUE) {
+        n = GetFinalPathNameByHandleW(h, out, PATHLEN, 0);
+        CloseHandle(h);
+    }
+    if (!n || n >= PATHLEN) { if (!GetFullPathNameW(p, PATHLEN, out, NULL)) wcsncpy(out, p, PATHLEN - 1), out[PATHLEN - 1] = 0; }
+    else if (!wcsncmp(out, L"\\\\?\\UNC\\", 8)) { memmove(out + 1, out + 7, (wcslen(out + 7) + 1) * sizeof(wchar_t)); out[0] = L'\\'; }
+    else if (!wcsncmp(out, L"\\\\?\\", 4)) memmove(out, out + 4, (wcslen(out + 4) + 1) * sizeof(wchar_t));
+    size_t l = wcslen(out);
+    while (l > 3 && (out[l - 1] == L'\\' || out[l - 1] == L'/')) out[--l] = 0;
 }
 
 static int cmp_prio(const void *a, const void *b) {
@@ -686,16 +709,23 @@ int locate_saves(entry_t **out) {
     free(f);
 
     /* ---- duplikaty i zagnieżdżenia: wygrywa niższy priorytet, potem krótsza ścieżka ---- */
+    /*      porównanie po rzeczywistych ścieżkach (ta sama gra widziana przez dowiązanie / inną wielkość liter) */
     if (L.n) qsort(L.v, (size_t)L.n, sizeof(entry_t), cmp_prio);
+    wchar_t (*cp)[PATHLEN] = (wchar_t (*)[PATHLEN])malloc(sizeof(*cp) * (size_t)(L.n ? L.n : 1));
     int w = 0;
     for (int i = 0; i < L.n; i++) {
+        if (cp) canon_path(L.v[i].path, cp[i]);
         bool keep = true;
         for (int j = 0; j < w && keep; j++) {
-            if (!wcscmp(L.v[i].id, L.v[j].id) || is_inside(L.v[i].path, L.v[j].path) ||
-                is_inside(L.v[j].path, L.v[i].path)) keep = false;
+            const wchar_t *a = cp ? cp[i] : L.v[i].path, *b = cp ? cp[j] : L.v[j].path;
+            if (!wcscmp(L.v[i].id, L.v[j].id) || !_wcsicmp(a, b) || is_inside(a, b) || is_inside(b, a)) keep = false;
         }
-        if (keep) { if (w != i) L.v[w] = L.v[i]; w++; }
+        if (keep) {
+            if (w != i) { L.v[w] = L.v[i]; if (cp) wcscpy(cp[w], cp[i]); }
+            w++;
+        }
     }
+    free(cp);
     L.n = w;
 
     /* nazwy zmienione przez użytkownika + ukryte */

@@ -918,6 +918,10 @@ static const txt_t SET_TXT[] = {
     { IDC_UNHIDE,      L"Show hidden games",        L"Pokaż ukryte gry" },
     { IDC_SAFETY,      L"Safety copies",            L"Kopie bezpieczeństwa" },
     { IDC_LOGFILE,     L"Log",                      L"Dziennik" },
+    { IDC_S_GRP_EXCL,  L"Skip in backups (cache, logs)", L"Pomijaj w kopiach (cache, logi)" },
+    { IDC_S_LBL_EXCL,  L"Patterns separated by ;   *.ext = files,  Name\\ = whole folder (e.g. ShaderCache\\)",
+                       L"Wzorce rozdzielone ;   *.rozszerzenie = pliki,  Nazwa\\ = cały folder (np. ShaderCache\\)" },
+    { IDC_EXCL_RESET,  L"Default",                  L"Domyślne" },
     { IDOK,            L"Save",                     L"Zapisz" },
     { IDCANCEL,        L"Cancel",                   L"Anuluj" },
 };
@@ -945,6 +949,7 @@ static INT_PTR CALLBACK settings_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SetDlgItemInt(h, IDC_KEEP, (UINT)g_cfg.keep_versions, FALSE);
         SetDlgItemInt(h, IDC_MAXMB, (UINT)g_cfg.max_mb, FALSE);
         SetDlgItemInt(h, IDC_DELAY, (UINT)g_cfg.start_delay, FALSE);
+        SetDlgItemTextW(h, IDC_EXCLUDE, g_cfg.exclude);
         sb_t s;
         sb_init(&s);
         for (int i = 0; i < g_cfg.ngamedirs; i++) {
@@ -975,6 +980,9 @@ static INT_PTR CALLBACK settings_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return TRUE;
     case WM_COMMAND:
         switch (LOWORD(w)) {
+        case IDC_EXCL_RESET:
+            SetDlgItemTextW(h, IDC_EXCLUDE, EXCL_DEFAULT);
+            return TRUE;
         case IDC_CB_NOTIFY:
             EnableWindow(GetDlgItem(h, IDC_CB_DEBUG), IsDlgButtonChecked(h, IDC_CB_NOTIFY) == BST_CHECKED);
             return TRUE;
@@ -1041,6 +1049,8 @@ static INT_PTR CALLBACK settings_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int len = GetWindowTextLengthW(GetDlgItem(h, IDC_GAMEDIRS));
             wchar_t *dirs = (wchar_t *)calloc((size_t)len + 2, sizeof(wchar_t));
             if (dirs) GetDlgItemTextW(h, IDC_GAMEDIRS, dirs, len + 1);
+            wchar_t *excl = (wchar_t *)calloc(EXCL_LEN, sizeof(wchar_t));
+            if (excl) GetDlgItemTextW(h, IDC_EXCLUDE, excl, EXCL_LEN);
 
             EnterCriticalSection(&g_cfg_lock);
             int was_pause = g_cfg.pause_gaming, was_only = g_cfg.only_installed;
@@ -1071,8 +1081,10 @@ static INT_PTR CALLBACK settings_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             bool sw = g_cfg.start_windows, smin = g_cfg.start_min, pause_now = g_cfg.pause_gaming;
             bool only_changed = was_only != g_cfg.only_installed;
+            if (excl && wcscmp(excl, g_cfg.exclude)) { wcscpy(g_cfg.exclude, excl); only_changed = true; }   /* nowe odciski */
             LeaveCriticalSection(&g_cfg_lock);
             free(dirs);
+            free(excl);
             config_save();
             set_autostart(sw, smin);
             watcher_invalidate();

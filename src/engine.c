@@ -140,6 +140,33 @@ int64_t engine_last_sync(const entry_t *e) {
     return t;
 }
 
+/* czy w folderze nadrzędnym są pliki poza folderem gry (wtedy jego stara kopia zawiera coś więcej) */
+static bool files_outside(const wchar_t *dir, const wchar_t *inner) {
+    wchar_t pat[PATHLEN];
+    swprintf(pat, PATHLEN, L"%s\\*", dir);
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileExW(pat, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    bool out = false;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        wchar_t sub[PATHLEN];
+        path_join(sub, dir, fd.cFileName);
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) out = !path_excluded(g_cfg.exclude, fd.cFileName, false);
+        else if (path_related(sub, inner)) out = path_inside(inner, sub) && files_outside(sub, inner);
+        else if (!path_excluded(g_cfg.exclude, fd.cFileName, true)) out = dir_has_files(sub, true);
+    } while (!out && FindNextFileW(f, &fd));
+    FindClose(f);
+    return out;
+}
+
+/* stara kopia z ścieżki rpath jest zbędna, bo gra z lpath (na liście) obejmuje wszystko, co w niej było */
+static bool superseded(const wchar_t *lpath, const wchar_t *rpath) {
+    if (!rpath[0] || !path_related(lpath, rpath)) return false;
+    if (!path_inside(lpath, rpath)) return true;          /* ta sama ścieżka albo stara kopia była podfolderem */
+    return !files_outside(rpath, lpath);                  /* stara kopia była folderem nadrzędnym */
+}
+
 /* ---------------- lista: lokalne + tylko na Drive ---------------- */
 /* wywoływane tylko z wątku roboczego */
 static void merge(void) {
@@ -184,6 +211,8 @@ static void merge(void) {
     for (int k = 0; v && k < nu; k++) {
         bool local = false;
         for (int i = 0; i < g_nlocal && !local; i++) local = !wcscmp(g_local[i].id, u[k].id);
+        /* stare kopie folderu nadrzędnego/podrzędnego gry, która jest na liście - scalone (do sprzątnięcia) */
+        for (int i = 0; i < g_nlocal && !local && u[k].path[0]; i++) local = superseded(g_local[i].path, u[k].path);
         if (local || cfg_hidden(u[k].id) || (only && !inst[k])) continue;
         entry_t *e = &v[n++];
         memset(e, 0, sizeof *e);
@@ -385,6 +414,39 @@ static void do_scan(void) {
     log_w(TRW(L"Found %d save folders", L"Znaleziono %d folderów z save'ami"), n);
 }
 
+/* ---------------- scalone duplikaty ----------------
+ * Kopie na Drive z folderu nadrzędnego albo podrzędnego względem gry z listy (np. starsza wersja wykryła
+ * "Gra\\Profil", teraz "Gra") są zbędne, gdy ta gra ma już aktualną kopię - usuń je z Drive. */
+static void cleanup_merged(void) {
+    /* kopie list bez trzymania blokady (engine_changed bierze blokadę ustawień) */
+    EnterCriticalSection(&e_lock);
+    int nl = g_nlocal, nu = g_nusage > 0 ? g_nusage : 0;
+    entry_t *loc = (entry_t *)malloc(sizeof(entry_t) * (size_t)(nl ? nl : 1));
+    usage_t *us = (usage_t *)malloc(sizeof(usage_t) * (size_t)(nu ? nu : 1));
+    if (loc && nl) memcpy(loc, g_local, sizeof(entry_t) * (size_t)nl);
+    if (us && nu) memcpy(us, g_usage, sizeof(usage_t) * (size_t)nu);
+    LeaveCriticalSection(&e_lock);
+    for (int k = 0; loc && us && k < nu; k++) {
+        usage_t *u = &us[k];
+        if (!u->path[0]) continue;
+        bool exact = false;
+        for (int i = 0; i < nl && !exact; i++) exact = !wcscmp(loc[i].id, u->id);
+        if (exact) continue;
+        for (int i = 0; i < nl; i++) {
+            if (!superseded(loc[i].path, u->path)) continue;
+            if (engine_changed(&loc[i])) break;                  /* najpierw aktualna kopia scalonej gry */
+            if (queued(JOB_DELETE, u->id)) break;
+            log_w(TRW(L"Duplicate: %d old backups of \"%s\" are covered by \"%s\" - deleting them from Drive",
+                      L"Duplikat: %d starych kopii „%s” zawiera się w „%s” - usuwam je z Drive"),
+                  u->count, u->name[0] ? u->name : u->id, loc[i].name);
+            engine_enqueue(JOB_DELETE, u->id, "*");
+            break;
+        }
+    }
+    free(loc);
+    free(us);
+}
+
 /* ---------------- miejsce na Drive ---------------- */
 static void do_usage(void) {
     if (!drive_logged_in()) return;
@@ -413,6 +475,7 @@ static void do_usage(void) {
     LeaveCriticalSection(&e_lock);
     recover();
     merge();
+    cleanup_merged();
     wchar_t sz[32];
     fmt_size(total, sz, 32);
     log_w(TRW(L"Google Drive: %d backups of %d games, %s", L"Google Drive: %d kopii %d gier, %s"), files, n, sz);
@@ -459,12 +522,39 @@ static int do_sync_one(const wchar_t *id, bool manual) {
     swprintf(m, 300, TRW(L"Backing up: %s", L"Kopia: %s"), e.name);
     notify(N_DEBUG, m);
     uint64_t fp_before = e.fp;
+    /* OneDrive "pliki na żądanie": pliki tylko w chmurze są przy odczycie pobierane z internetu - bardzo wolno */
+    int cfiles = 0;
+    wchar_t *excl = (wchar_t *)malloc(sizeof(wchar_t) * EXCL_LEN);
+    if (excl) {
+        EnterCriticalSection(&g_cfg_lock);
+        wcscpy(excl, g_cfg.exclude);
+        LeaveCriticalSection(&g_cfg_lock);
+    }
+    uint64_t cbytes = cloud_only_bytes(e.path, excl, &cfiles);
+    free(excl);
+    if (cbytes) {
+        wchar_t cs[32];
+        fmt_size(cbytes, cs, 32);
+        log_w(TRW(L"%s: %d files (%s) are cloud-only (OneDrive?) - Windows downloads them while packing, this is slow. "
+                  L"Fix: right-click the folder -> \"Always keep on this device\".",
+                  L"%s: %d plików (%s) jest tylko w chmurze (OneDrive?) - Windows pobiera je przy pakowaniu, to wolne. "
+                  L"Rozwiązanie: prawy klik na folder -> \"Zawsze zachowuj na tym urządzeniu\"."),
+              e.name, cfiles, cs);
+        swprintf(op, 192, TRW(L"Packing (downloading %s from the cloud): %s", L"Pakowanie (pobieranie %s z chmury): %s"), cs, e.name);
+        set_op(op);
+    }
+    ULONGLONG p0 = GetTickCount64();
     if (tar_pack(&e, tar, progress)) {
         DeleteFileW(tar);
         entry_state(id, ST_ERROR, TRW(L"Could not read the files (locked by the game?)", L"Nie udało się odczytać plików (zablokowane przez grę?)"));
         return -1;
     }
 
+    {
+        double ps = (double)(GetTickCount64() - p0) / 1000.0;
+        log_w(TRW(L"Packed %s: %llu MB in %.0f s (%.1f MB/s)", L"Spakowano %s: %llu MB w %.0f s (%.1f MB/s)"), e.name,
+              (unsigned long long)(e.size >> 20), ps, ps > 0.5 ? (double)e.size / 1048576.0 / ps : 0.0);
+    }
     entry_state(id, ST_WORKING, TRW(L"Uploading…", L"Wysyłanie…"));
     swprintf(op, 192, TRW(L"Uploading: %s", L"Wysyłanie: %s"), e.name);
     set_op(op);
@@ -814,11 +904,10 @@ static DWORD WINAPI worker(LPVOID arg) {
         bool is_sync = j.type == JOB_SYNC_ONE || j.type == JOB_SYNC_CHANGED || j.type == JOB_SYNC_ALL;
         if (is_sync && should_pause()) { defer(&j); continue; }
 
-        /* tryb tła Windows (bardzo niski priorytet dysku) tylko gdy działa gra - inaczej pełna prędkość */
+        /* gdy działa gra: najniższy priorytet CPU. Bez "trybu tła" Windows - ten dławi dysk do kilku MB/s */
         bool game = watcher_running(NULL, 0);
         if (game != bg) {
-            SetThreadPriority(GetCurrentThread(), game ? THREAD_MODE_BACKGROUND_BEGIN : THREAD_MODE_BACKGROUND_END);
-            if (!game) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            SetThreadPriority(GetCurrentThread(), game ? THREAD_PRIORITY_IDLE : THREAD_PRIORITY_BELOW_NORMAL);
             bg = game;
         }
 
