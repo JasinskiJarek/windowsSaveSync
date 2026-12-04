@@ -19,7 +19,7 @@
 #include <wchar.h>
 
 #define APP_NAME     L"PC SaveSync"
-#define APP_VERSION  "0.3.0"
+#define APP_VERSION  "0.3.1"
 #define PATHLEN      1024
 #define IDLEN        20
 

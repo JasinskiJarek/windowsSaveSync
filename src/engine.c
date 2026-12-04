@@ -802,13 +802,21 @@ static DWORD WINAPI worker(LPVOID arg) {
         set_op(op);
         Sleep(1000);
     }
-    /* tryb tła: niski priorytet CPU, dysku i pamięci - nie przeszkadza grom */
-    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    bool bg = false;
     for (;;) {
         job_t j;
         pop(&j);
         bool is_sync = j.type == JOB_SYNC_ONE || j.type == JOB_SYNC_CHANGED || j.type == JOB_SYNC_ALL;
         if (is_sync && should_pause()) { defer(&j); continue; }
+
+        /* tryb tła Windows (bardzo niski priorytet dysku) tylko gdy działa gra - inaczej pełna prędkość */
+        bool game = watcher_running(NULL, 0);
+        if (game != bg) {
+            SetThreadPriority(GetCurrentThread(), game ? THREAD_MODE_BACKGROUND_BEGIN : THREAD_MODE_BACKGROUND_END);
+            if (!game) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            bg = game;
+        }
 
         EnterCriticalSection(&e_lock);
         g_st.busy = true;

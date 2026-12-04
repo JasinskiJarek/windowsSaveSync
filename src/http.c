@@ -91,7 +91,8 @@ int http_request(const http_req_t *rq, http_resp_t *rs) {
         if (!ok) goto done;
     }
 
-    buf = (char *)malloc(64 * 1024);
+#define IOBUF (256 * 1024)
+    buf = (char *)malloc(IOBUF);
     if (!buf) goto done;
 
     if (bf != INVALID_HANDLE_VALUE) {
@@ -100,7 +101,7 @@ int http_request(const http_req_t *rq, http_resp_t *rs) {
         uint64_t sent = 0;
         DWORD rd;
         while (sent < blen) {
-            DWORD want = (blen - sent) < 64 * 1024 ? (DWORD)(blen - sent) : 64 * 1024;
+            DWORD want = (blen - sent) < IOBUF ? (DWORD)(blen - sent) : IOBUF;
             if (!ReadFile(bf, buf, want, &rd, NULL) || rd == 0) break;
             DWORD wr = 0;
             if (!WinHttpWriteData(req, buf, rd, &wr) || wr != rd) goto done;
@@ -147,7 +148,7 @@ int http_request(const http_req_t *rq, http_resp_t *rs) {
     uint64_t got = 0;
     for (;;) {
         DWORD rd = 0;
-        if (!WinHttpReadData(req, buf, 64 * 1024, &rd)) goto done;
+        if (!WinHttpReadData(req, buf, IOBUF, &rd)) goto done;
         if (rd == 0) break;
         got += rd;
         if (to_file) {

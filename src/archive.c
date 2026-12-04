@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define BUFSZ (64 * 1024)
+#define BUFSZ (1024 * 1024)            /* duże bloki = mniej wywołań systemu */
 
 typedef struct {
     char name[100], mode[8], uid[8], gid[8], size[12], mtime[12], chksum[8];
@@ -18,7 +18,7 @@ typedef struct {
 typedef struct {
     HANDLE   h;
     char    *buf;
-    uint64_t done, total;
+    uint64_t done, total, shown;
     progress_fn prog;
     int      err;
 } tw_t;
@@ -113,7 +113,8 @@ static void tw_tree(tw_t *w, const wchar_t *dir, const char *rel) {
             tw_write(w, w->buf, rd);
             left -= rd;
             w->done += rd;
-            if (w->prog) w->prog(w->done, w->total);
+            /* postęp co 8 MB - nie zasypuj okna komunikatami */
+            if (w->prog && (w->done - w->shown >= 8u * 1024 * 1024 || !left)) { w->shown = w->done; w->prog(w->done, w->total); }
         }
         CloseHandle(in);
         tw_pad(w, (uint64_t)sz.QuadPart);
@@ -129,7 +130,9 @@ int tar_pack(const entry_t *e, const wchar_t *tar_path, progress_fn prog) {
     memset(&w, 0, sizeof w);
     w.buf = (char *)malloc(BUFSZ);
     if (!w.buf) return -1;
-    w.h = CreateFileW(tar_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    /* TEMPORARY: Windows trzyma plik w pamięci podręcznej (zaraz jest czytany do wysłania i kasowany) */
+    w.h = CreateFileW(tar_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                      FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (w.h == INVALID_HANDLE_VALUE) { free(w.buf); return -1; }
     w.total = tmp.size;
     w.prog = prog;
@@ -163,8 +166,7 @@ int tar_pack(const entry_t *e, const wchar_t *tar_path, progress_fn prog) {
 
     static const char zero[1024];
     tw_write(&w, zero, sizeof zero);
-    FlushFileBuffers(w.h);
-    CloseHandle(w.h);
+    CloseHandle(w.h);                 /* bez FlushFileBuffers - plik tymczasowy */
     free(w.buf);
     if (w.err) { DeleteFileW(tar_path); return -1; }
     return 0;
