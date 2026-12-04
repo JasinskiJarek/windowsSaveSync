@@ -29,7 +29,8 @@ static void defaults(void) {
 static void hex_enc(const BYTE *d, DWORD n, char *out, size_t outsz) {
     static const char hx[] = "0123456789abcdef";
     size_t o = 0;
-    for (DWORD i = 0; i < n && o + 3 < outsz; i++) { out[o++] = hx[d[i] >> 4]; out[o++] = hx[d[i] & 15]; }
+    /* 2 znaki na bajt + \0 (wcześniej "o + 3" gubiło ostatni bajt -> token nie dawał się odszyfrować) */
+    for (DWORD i = 0; i < n && o + 2 < outsz; i++) { out[o++] = hx[d[i] >> 4]; out[o++] = hx[d[i] & 15]; }
     out[o] = 0;
 }
 
@@ -68,6 +69,9 @@ static void unprotect(const char *hex, char *out, size_t outsz) {
         out[l] = 0;
         SecureZeroMemory(dec.pbData, dec.cbData);
         LocalFree(dec.pbData);
+    } else {
+        log_w(TRW(L"Could not decrypt the saved Google token (error %lu) - sign in again",
+                  L"Nie udało się odszyfrować zapisanego tokenu Google (błąd %lu) - zaloguj się ponownie"), GetLastError());
     }
     free(bin);
 }
